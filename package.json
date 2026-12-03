@@ -1,6 +1,6 @@
 {
   "name": "field-tech-line",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Field Tech Line: a hands-free phone assistant for technicians servicing custom-built electrical enclosures, built on Twilio Conversation Relay.",
   "type": "module",
   "private": true,

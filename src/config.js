@@ -45,4 +45,5 @@ export const config = {
   },
 
   ticketsDir: env.TICKETS_DIR || './tickets',
+  transcriptsDir: env.TRANSCRIPTS_DIR || './transcripts',
 };

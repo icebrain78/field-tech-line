@@ -1,0 +1,22 @@
+{
+  "name": "field-tech-line-demo",
+  "from": "+19852511800",
+  "to": "+19342470808",
+  "voice": "Polly.Matthew-Neural",
+  "timeLimit": 240,
+  "steps": [
+    { "pause": 7 },
+    { "say": "G S, two four, one one eight seven." },
+    { "pause": 8 },
+    { "say": "The main breaker keeps tripping. Third time today." },
+    { "pause": 11 },
+    { "say": "The trip log says long time. Overload." },
+    { "pause": 12 },
+    { "say": "Conveyor five is running. I measured about ninety five amps on that feeder." },
+    { "pause": 5 },
+    { "say": "Wait! The S P D window is red." },
+    { "pause": 13 },
+    { "say": "I think I need an engineer." },
+    { "pause": 16 }
+  ]
+}

@@ -29,6 +29,15 @@ const sessions = new Map(); // active
 const recent = new Map(); // finished, kept 15 min for the feed panel
 const sdkPath = fileURLToPath(new URL('../node_modules/@twilio/voice-sdk/dist/twilio.min.js', import.meta.url));
 const tokenHits = new Map();
+const twimlTimes = new Map(); // CallSid -> ms when Twilio fetched TwiML (≈ call answered)
+function saveTranscript(record) {
+  try {
+    fs.mkdirSync(config.transcriptsDir, { recursive: true });
+    fs.writeFileSync(`${config.transcriptsDir}/${record.startedAt.replace(/[:.]/g, '-')}_${record.callSid}.json`, JSON.stringify(record, null, 2));
+  } catch (err) {
+    log.warn(`[transcript] ${err.message}`);
+  }
+}
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 const publicUrl = (req, p) => (config.publicBaseUrl ? `${config.publicBaseUrl}${p}` : `https://${req.headers.host}${p}`);
@@ -120,6 +129,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (sessions.size >= config.maxSessions) return xml(res, '<Say>All lines are busy. Please call back in a few minutes.</Say>');
       log.info(`[twiml] call from ${params.From || '?'} sid=${params.CallSid || '?'}`);
+      if (params.CallSid) twimlTimes.set(params.CallSid, Date.now());
       const wsUrl = publicUrl(req, '/relay').replace(/^http/, 'ws');
       const action = publicUrl(req, '/connect-action');
       return xml(
@@ -167,6 +177,9 @@ server.on('upgrade', (req, socket, head) => {
 wss.on('connection', (ws) => {
   let session = null;
   let id = null;
+  let from = '';
+  const events = [];
+  const ev = (type, data) => events.push({ t: Date.now(), type, ...data });
   const killTimer = setTimeout(() => ws.send(JSON.stringify({ type: 'end', handoffData: '{"reason":"max-duration"}' })), config.maxCallMinutes * 60_000);
   ws.on('message', (raw) => {
     let msg;
@@ -175,21 +188,39 @@ wss.on('connection', (ws) => {
       case 'setup':
         id = msg.callSid || msg.sessionId;
         log.info(`[ws] setup call=${id} from=${msg.from}`);
-        session = new Session({ transport: createRelayTransport(ws, { callerNumber: msg.from, logger: log }), llm, publicBaseUrl: config.publicBaseUrl, logger: log });
+        from = msg.from || '';
+        {
+          const relay = createRelayTransport(ws, { callerNumber: msg.from, logger: log });
+          const transport = {
+            ...relay,
+            say: (text) => (ev('say', { speaker: 'agent', text }), relay.say(text)),
+            sendToPhone: async (body, url) => {
+              const ok = await relay.sendToPhone(body, url);
+              ev('phone', { body, url: url || null, delivered: ok });
+              return ok;
+            },
+            notifyEngineer: (r) => (ev('engineer', { summary: r.summary }), relay.notifyEngineer(r)),
+            handoff: (r) => (ev('handoff', { reason: config.engineer.number ? 'dial' : 'ticket' }), relay.handoff(r)),
+          };
+          session = new Session({ transport, llm, publicBaseUrl: config.publicBaseUrl, logger: log });
+        }
         sessions.set(id, session);
         session.start();
         break;
       case 'prompt':
         if (msg.last !== false) {
           log.info(`[ws] prompt "${msg.voicePrompt}"`);
+          ev('heard', { text: msg.voicePrompt });
           session?.onSpeech(msg.voicePrompt);
         }
         break;
       case 'dtmf':
         log.info(`[ws] dtmf ${msg.digit}`);
+        ev('dtmf', { digit: msg.digit });
         session?.onDigit(msg.digit);
         break;
       case 'interrupt':
+        ev('interrupt', { heard: msg.utteranceUntilInterrupt });
         session?.onInterrupt(msg.utteranceUntilInterrupt);
         break;
       case 'error':
@@ -201,6 +232,11 @@ wss.on('connection', (ws) => {
   });
   ws.on('close', () => {
     clearTimeout(killTimer);
+    if (id) {
+      const answeredAt = twimlTimes.get(id) || events[0]?.t || Date.now();
+      twimlTimes.delete(id);
+      saveTranscript({ callSid: id, from, startedAt: new Date(answeredAt).toISOString(), answeredAt, serial: session?.unit?.serial || null, events });
+    }
     if (id && session) {
       sessions.delete(id);
       recent.set(id, session);
